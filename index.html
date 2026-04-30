@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+html,body{margin:0;overflow:hidden;background:#0a0a0a;color:#fff;font-family:Arial;}
+canvas{position:fixed;top:0;left:0;}
+
+.center{
+  position:fixed;top:50%;left:50%;
+  transform:translate(-50%,-50%);
+  display:flex;gap:20px;z-index:10;
+}
+.pill{padding:15px 30px;border-radius:999px;cursor:pointer;border:1px solid #333;}
+.red{background:#5a0000;}
+.blue{background:#001a5a;}
+
+#info{
+  position:fixed;inset:0;display:none;
+  justify-content:center;align-items:center;
+  flex-direction:column;background:#0a0a0a;z-index:20;
+}
+.section{max-width:700px;text-align:center;margin:20px;}
+button,input{padding:10px;background:#111;border:1px solid #333;color:#fff;}
+.btns{display:flex;gap:10px;margin-top:10px;}
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<div id="menu" class="center">
+  <div class="pill red" onclick="goInfo()">Red</div>
+  <div class="pill blue" onclick="goGame()">Blue</div>
+</div>
+
+<div id="info">
+  <div class="section">
+    <h2>About</h2>
+    <p>Execution over noise. Built for operators.</p>
+  </div>
+
+  <div class="section">
+    <input placeholder="Email">
+    <div class="btns">
+      <button>Stay Informed</button>
+      <button>Work With Us</button>
+      <button>Both</button>
+    </div>
+    <button onclick="back()">Exit</button>
+  </div>
+</div>
+
+<script>
+const c=document.getElementById("c");
+const ctx=c.getContext("2d");
+let W,H;
+function resize(){W=c.width=innerWidth;H=c.height=innerHeight;}
+resize();addEventListener("resize",resize);
+
+// --- STATE ---
+let state="menu";
+
+// --- ROBOTS ---
+const robots=[];
+const COUNT=60;
+
+function rand(a,b){return Math.random()*(b-a)+a;}
+
+function spawn(side){
+  return{
+    x:side==="L"?-20:W+20,
+    y:rand(0,H),
+    dir:side==="L"?1:-1,
+    speed:rand(0.5,1.5),
+    size:rand(8,16),
+    phase:rand(0,6.28),
+    stride:rand(0.05,0.1)
+  };
+}
+
+function initRobots(){
+  robots.length=0;
+  for(let i=0;i<COUNT;i++){
+    let r=spawn(Math.random()<0.5?"L":"R");
+    r.x+=rand(-W,W); // stagger
+    robots.push(r);
+  }
+}
+
+// --- DRAW ---
+function drawRobot(r){
+  let walk=Math.sin(r.phase);
+  let arm=Math.cos(r.phase);
+
+  ctx.save();
+  ctx.translate(r.x,r.y);
+  ctx.scale(r.dir,1);
+
+  ctx.fillStyle="#e8e8e8";
+  ctx.fillRect(-5,-10,10,12);
+  ctx.fillRect(-6,-18,12,6);
+
+  ctx.fillRect(-4+walk*2,0,3,8);
+  ctx.fillRect(1-walk*2,0,3,8);
+
+  ctx.fillRect(-10,-6+arm*2,6,2);
+  ctx.fillRect(4,-6-arm*2,6,2);
+
+  ctx.restore();
+}
+
+// --- GAME ---
+let ship={x:W/2,y:H/2,vx:0,vy:0,angle:0};
+let bullets=[];
+let lives=3;
+
+function resetGame(){
+  bullets=[];
+  lives=3;
+  ship={x:W/2,y:H/2,vx:0,vy:0,angle:0};
+}
+
+// mouse control
+addEventListener("mousemove",e=>{
+  let dx=e.clientX-ship.x;
+  let dy=e.clientY-ship.y;
+  ship.vx+=dx*0.01;
+  ship.vy+=dy*0.01;
+});
+
+// gyro permission
+function enableGyro(){
+  if(typeof DeviceOrientationEvent.requestPermission==="function"){
+    DeviceOrientationEvent.requestPermission().then(res=>{
+      if(res==="granted"){
+        window.addEventListener("deviceorientation",gyro);
+      }
+    });
+  }else{
+    window.addEventListener("deviceorientation",gyro);
+  }
+}
+
+function gyro(e){
+  ship.vx+=e.gamma*0.02;
+  ship.vy+=e.beta*0.02;
+}
+
+// --- LOOP ---
+function loop(){
+  ctx.clearRect(0,0,W,H);
+
+  // robots always active except info
+  if(state!=="info"){
+    if(robots.length<COUNT){
+      robots.push(spawn(Math.random()<0.5?"L":"R"));
+    }
+
+    robots.forEach(r=>{
+      r.x+=r.speed*r.dir;
+      r.phase+=r.stride;
+
+      if(r.x>W+50) Object.assign(r,spawn("L"));
+      if(r.x<-50) Object.assign(r,spawn("R"));
+
+      drawRobot(r);
+    });
+  }
+
+  if(state==="game"){
+
+    // ship physics
+    ship.x+=ship.vx;
+    ship.y+=ship.vy;
+    ship.vx*=0.98;
+    ship.vy*=0.98;
+
+    ship.angle=Math.atan2(ship.vy,ship.vx);
+
+    // auto fire slower
+    if(Math.random()<0.08){
+      bullets.push({
+        x:ship.x,
+        y:ship.y,
+        vx:Math.cos(ship.angle)*5,
+        vy:Math.sin(ship.angle)*5
+      });
+    }
+
+    bullets.forEach((b,bi)=>{
+      b.x+=b.vx;
+      b.y+=b.vy;
+
+      ctx.fillRect(b.x,b.y,2,4);
+
+      // remove offscreen
+      if(b.x<0||b.x>W||b.y<0||b.y>H){
+        bullets.splice(bi,1);
+      }
+    });
+
+    // collisions
+    robots.forEach((r,ri)=>{
+      bullets.forEach((b,bi)=>{
+        if(Math.abs(b.x-r.x)<10 && Math.abs(b.y-r.y)<10){
+          robots.splice(ri,1);
+          bullets.splice(bi,1);
+        }
+      });
+
+      // hit player
+      if(Math.abs(ship.x-r.x)<12 && Math.abs(ship.y-r.y)<12){
+        robots.splice(ri,1);
+        lives--;
+        ship.x=W/2; ship.y=H/2;
+        if(lives<=0){
+          state="menu";
+          document.getElementById("menu").style.display="flex";
+          resetGame();
+        }
+      }
+    });
+
+    // ship draw (points with velocity)
+    ctx.save();
+    ctx.translate(ship.x,ship.y);
+    ctx.rotate(ship.angle);
+    ctx.beginPath();
+    ctx.moveTo(10,0);
+    ctx.lineTo(-6,-6);
+    ctx.lineTo(-6,6);
+    ctx.closePath();
+    ctx.fillStyle="white";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  requestAnimationFrame(loop);
+}
+
+// --- STATE ---
+function goInfo(){
+  state="info";
+  document.getElementById("menu").style.display="none";
+  document.getElementById("info").style.display="flex";
+}
+
+function goGame(){
+  state="game";
+  document.getElementById("menu").style.display="none";
+  enableGyro();
+  resetGame();
+}
+
+function back(){
+  state="menu";
+  document.getElementById("menu").style.display="flex";
+  document.getElementById("info").style.display="none";
+}
+
+// init
+initRobots();
+loop();
+</script>
+
+</body>
+</html>
